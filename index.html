@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Мексика ұлы - Интерактивті Тест</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600;800&display=swap');
+        body {
+            font-family: 'Montserrat', sans-serif;
+            background: #020617;
+            color: white;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            overflow-x: hidden;
+        }
+        .mirror { transform: scaleX(-1); }
+        .video-container {
+            position: relative;
+            width: 100%;
+            max-width: 800px; /* Көлемі айтарлықтай ұлғайтылды */
+            aspect-ratio: 16 / 9;
+            background: #000;
+            border: 6px solid #1e293b;
+            border-radius: 2.5rem;
+            overflow: hidden;
+            box-shadow: 0 0 60px rgba(59, 130, 246, 0.3);
+            margin: 0 auto;
+        }
+        .gesture-indicator {
+            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            opacity: 0.15;
+            filter: grayscale(1);
+        }
+        .gesture-active {
+            opacity: 1;
+            filter: grayscale(0);
+            transform: scale(1.3);
+        }
+        .progress-bar { transition: width 0.4s ease; }
+        
+        @media (max-width: 640px) {
+            .video-container { 
+                max-width: 98%; 
+                border-width: 4px;
+                border-radius: 1.5rem;
+            }
+            .question-box { padding: 1.5rem !important; }
+        }
+    </style>
+</head>
+<body class="p-2 lg:p-6">
+
+    <!-- HEADER -->
+    <header class="text-center mb-4">
+        <h1 class="text-2xl lg:text-5xl font-black tracking-tighter uppercase text-blue-500">Мексика ұлы</h1>
+        <p class="text-[10px] lg:text-sm font-bold text-slate-500 uppercase tracking-[0.3em] mt-1">Интерактивті қол қимылы тесті</p>
+    </header>
+
+    <div class="flex justify-center mb-6">
+        <div class="video-container">
+            <div id="loadingOverlay" class="absolute inset-0 z-30 bg-slate-900 flex flex-col items-center justify-center text-center p-4">
+                <div class="w-12 h-12 border-4 border-blue-500 border-t-transparent rounded-full animate-spin mb-4"></div>
+                <p class="text-sm font-bold uppercase tracking-widest">Камера қосылуда...</p>
+            </div>
+            
+            <video id="webcam" class="hidden" playsinline></video>
+            <canvas id="output_canvas" class="mirror w-full h-full object-cover"></canvas>
+
+            <!-- Gesture Indicators Overlay -->
+            <div class="absolute inset-0 z-20 flex justify-between items-center px-12 pointer-events-none">
+                <div id="likeUI" class="gesture-indicator flex flex-col items-center">
+                    <span class="text-6xl lg:text-8xl">👍</span>
+                    <span class="text-xs font-black uppercase text-green-400 mt-2">Шындық</span>
+                </div>
+                <div id="dislikeUI" class="gesture-indicator flex flex-col items-center">
+                    <span class="text-6xl lg:text-8xl">👎</span>
+                    <span class="text-xs font-black uppercase text-red-400 mt-2">Өтірік</span>
+                </div>
+            </div>
+
+            <!-- Selection Progress Ring -->
+            <div class="absolute bottom-6 left-1/2 -translate-x-1/2 z-20">
+                <div id="holdRing" class="w-12 h-12 rounded-full border-4 border-white/20 border-t-blue-500 opacity-0 transition-opacity"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- MAIN CONTENT -->
+    <main class="max-w-4xl mx-auto w-full flex-grow flex flex-col">
+        
+        <div id="startScreen" class="bg-slate-900/40 border border-white/10 p-8 lg:p-12 rounded-[3rem] text-center space-y-6">
+            <div class="text-6xl">🥊</div>
+            <h2 class="text-2xl lg:text-3xl font-extrabold uppercase">Айқасқа дайынсыз ба?</h2>
+            <p class="text-sm lg:text-base text-slate-400 leading-relaxed max-w-xl mx-auto">
+                Джек Лондонның мәтіні бойынша 30 тұжырым. <br>
+                Егер сөйлем **ДҰРЫС** болса — 👍 (Like) көрсетіңіз. <br>
+                Егер сөйлем **ҚАТЕ** болса — 👎 (Dislike) көрсетіңіз.
+            </p>
+            <button id="startBtn" disabled class="w-full max-w-sm py-5 bg-blue-600 rounded-2xl font-black text-xl shadow-2xl opacity-50 cursor-not-allowed transition-all transform hover:scale-105">
+                ЖҮКТЕЛУДЕ...
+            </button>
+        </div>
+
+        <div id="quizScreen" class="hidden space-y-6 flex-grow">
+            <div class="flex justify-between items-end px-4">
+                <div class="space-y-2">
+                    <p class="text-xs font-black text-blue-400 uppercase tracking-widest">Раунд <span id="qIdx">1</span>/30</p>
+                    <div class="w-48 lg:w-80 h-2 bg-white/5 rounded-full overflow-hidden">
+                        <div id="progBar" class="progress-bar h-full bg-blue-500 w-0"></div>
+                    </div>
+                </div>
+                <div class="text-right">
+                    <p class="text-xs font-bold text-slate-500 uppercase">Ұпай</p>
+                    <p class="text-4xl font-black text-blue-500" id="score">0</p>
+                </div>
+            </div>
+
+            <div class="bg-white/5 border border-white/10 p-10 lg:p-16 rounded-[3.5rem] min-h-[220px] flex items-center justify-center relative overflow-hidden question-box">
+                <div class="absolute top-0 left-0 w-2 h-full bg-blue-500"></div>
+                <p id="questionText" class="text-xl lg:text-3xl font-bold text-center leading-snug italic">...</p>
+            </div>
+
+            <div id="feedbackText" class="h-16 flex items-center justify-center font-black uppercase text-xl lg:text-2xl tracking-[0.3em] transition-all"></div>
+        </div>
+
+        <div id="resultScreen" class="hidden flex flex-col items-center justify-center text-center space-y-8 py-10">
+            <div class="text-9xl">🏆</div>
+            <h2 class="text-4xl lg:text-6xl font-black uppercase tracking-tighter">Нәтиже!</h2>
+            <div class="bg-blue-600 px-16 py-10 rounded-[4rem] shadow-2xl">
+                <p class="text-sm font-bold uppercase opacity-70 mb-2">Жеңіс ұпайы</p>
+                <p class="text-7xl lg:text-9xl font-black"><span id="finalScore">0</span><span class="text-3xl opacity-40">/30</span></p>
+            </div>
+            <button onclick="location.reload()" class="font-black text-blue-400 hover:text-white text-xl uppercase tracking-widest">Қайта бастау</button>
+        </div>
+    </main>
+
+    <script>
+        const questions = [
+            { q: "Ривера рингке шыққанда бүкіл зал оны зор қошеметпен қарсы алды.", a: false },
+            { q: "Дэнни Уорд Ривераны әдейі ұзақ күттіріп, жүйкесіне тимек болды.", a: true },
+            { q: "Ривера тек ақша табу үшін және жеңіл өмір сүру үшін айқасты.", a: false },
+            { q: "Ривераның ата-анасын Порфирио Диастың солдаттары өлтірген.", a: true },
+            { q: "Ривераның денесі Дэннимен салыстырғанда әлдеқайда арық және әлжуаз көрінді.", a: true },
+            { q: "Ривераның көз алдына Веракрустегі акулаларға жем болған мәйіттер елестеді.", a: true },
+            { q: "Бапкер Роберт Ривераға «Дэнни сені өлтіреді» деп ескертті.", a: false },
+            { q: "Дэнни Ривераның қолын алғанда туған інісіндей күлімсіреп, жұртты алдады.", a: true },
+            { q: "Дэнни Уорд 18 жаста, ал Ривера 24 жаста еді.", a: false },
+            { q: "Бірінші раундта Ривера Дэнниді сол қолымен ұрып құлатты.", a: true },
+            { q: "Төреші Дэнни құлағанда секундтарды барынша жылдам санады.", a: false },
+            { q: "Ривераның салқынқандылығы бұған дейін жарты доллар үшін таяқ жеп шыңдалуынан туған.", a: true },
+            { q: "Ривера жетінші раундта кермеден асып, репортерлердің ортасына ұшып кетті.", a: true },
+            { q: "Ривера өзін «Мен — Мексиканың революциясымын» деп есептеді.", a: true },
+            { q: "Көрермендер мен төреші айқас бойы Ривераның жағында болды.", a: false },
+            { q: "Майкл Келли Ривераға жеңілу үшін болашақтағы байлықты ұсынды.", a: true },
+            { q: "Ривера Келлидің ұсынысына бірден келісіп, басын изеді.", a: false },
+            { q: "Он жетінші раундта Ривера Дэнниді иектің астынан ұрып, біржола құлатты.", a: true },
+            { q: "Жеңістен кейін бүкіл зал Ривераны құттықтап, оған орындық қойды.", a: false },
+            { q: "Ривера бокстан тапқан ақшасына революция үшін винтовка сатып алғысы келді.", a: true },
+            { q: "Ривераның анасының бейнесі оның санасын семсердей тілгіледі.", a: true },
+            { q: "Дэнни Уордтың суреті спорт журналдарында мүлдем жарияланбаған.", a: false },
+            { q: "Спайдер Хонерти Ривераға «Бәрібір ұтыласың, құла да тұрма» деді.", a: true },
+            { q: "Ривера раунд арасында секунданттарының зор қамқорлығына бөленді.", a: false },
+            { q: "Тоғызыншы раундта Дэнни өз әдісінің (апперкот) құрбандығы болып құлады.", a: true },
+            { q: "Майкл Келли Ривераның жеңетініне көп ақша тіккен болатын.", a: false },
+            { q: "Ривера жеңілсе, революция үшін қажетті қару-жарақсыз қалатын еді.", a: true },
+            { q: "Шығарманың соңында Ривера залға кешіріммен және мейіріммен қарады.", a: false },
+            { q: "Төреші Билл Ривераның жеңісін жариялағанда «Мен не істей аламын?» деп кейи жауап берді.", a: true },
+            { q: "Жеңістен кейін Ривера өз бұрышына жалғыз өзі барды.", a: true }
+        ];
+
+        let currentIdx = 0, score = 0, isProcessing = false, gestureTimer = 0;
+        const GESTURE_HOLD_FRAMES = 25; 
+
+        const video = document.getElementById('webcam');
+        const canvas = document.getElementById('output_canvas');
+        const ctx = canvas.getContext('2d');
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.7,
+            minTrackingConfidence: 0.7
+        });
+
+        hands.onResults(onResults);
+
+        function onResults(results) {
+            ctx.save();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(results.image, 0, 0, canvas.width, canvas.height);
+
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const landmarks = results.multiHandLandmarks[0];
+                const gesture = detectGesture(landmarks);
+                handleGestureLogic(gesture);
+                
+                // Visual hand track dots
+                ctx.fillStyle = "#3b82f6";
+                for (const point of landmarks) {
+                    ctx.beginPath();
+                    ctx.arc(point.x * canvas.width, point.y * canvas.height, 3, 0, 2 * Math.PI);
+                    ctx.fill();
+                }
+            } else {
+                clearGestureUI();
+            }
+            ctx.restore();
+        }
+
+        function detectGesture(landmarks) {
+            const thumbTip = landmarks[4];
+            const thumbIP = landmarks[3];
+            const indexBase = landmarks[5];
+
+            // Detection logic based on thumb position relative to joints
+            const isThumbUp = (thumbTip.y < thumbIP.y) && (thumbTip.y < indexBase.y - 0.05);
+            const isThumbDown = (thumbTip.y > thumbIP.y) && (thumbTip.y > indexBase.y + 0.05);
+
+            if (isThumbUp) return "LIKE";
+            if (isThumbDown) return "DISLIKE";
+            return null;
+        }
+
+        function handleGestureLogic(gesture) {
+            if (isProcessing || document.getElementById('quizScreen').offsetParent === null) return;
+
+            const likeUI = document.getElementById('likeUI');
+            const dislikeUI = document.getElementById('dislikeUI');
+            const holdRing = document.getElementById('holdRing');
+
+            if (gesture === "LIKE" || gesture === "DISLIKE") {
+                gestureTimer++;
+                holdRing.style.opacity = "1";
+                holdRing.style.transform = `rotate(${gestureTimer * 14}deg)`;
+                
+                if (gesture === "LIKE") {
+                    likeUI.classList.add('gesture-active');
+                    dislikeUI.classList.remove('gesture-active');
+                } else {
+                    dislikeUI.classList.add('gesture-active');
+                    likeUI.classList.remove('gesture-active');
+                }
+            } else {
+                clearGestureUI();
+                return;
+            }
+
+            if (gestureTimer > GESTURE_HOLD_FRAMES) {
+                const userChoice = (gesture === "LIKE");
+                submitAnswer(userChoice);
+                gestureTimer = 0;
+            }
+        }
+
+        function clearGestureUI() {
+            document.getElementById('likeUI').classList.remove('gesture-active');
+            document.getElementById('dislikeUI').classList.remove('gesture-active');
+            document.getElementById('holdRing').style.opacity = "0";
+            gestureTimer = 0;
+        }
+
+        function submitAnswer(userChoice) {
+            if (isProcessing) return;
+            isProcessing = true;
+
+            const correctValue = questions[currentIdx].a;
+            const feedback = document.getElementById('feedbackText');
+            
+            if (userChoice === correctValue) {
+                score++;
+                feedback.innerText = "ДҰРЫС! ✅";
+                feedback.style.color = "#4ade80";
+            } else {
+                feedback.innerText = "ҚАТЕ! ❌";
+                feedback.style.color = "#f87171";
+            }
+
+            document.getElementById('score').innerText = score;
+
+            setTimeout(() => {
+                currentIdx++;
+                isProcessing = false;
+                feedback.innerText = "";
+                renderQuestion();
+            }, 1800);
+        }
+
+        function renderQuestion() {
+            if (currentIdx >= questions.length) {
+                document.getElementById('quizScreen').classList.add('hidden');
+                document.getElementById('resultScreen').classList.remove('hidden');
+                document.getElementById('finalScore').innerText = score;
+                return;
+            }
+
+            document.getElementById('questionText').innerText = questions[currentIdx].q;
+            document.getElementById('qIdx').innerText = currentIdx + 1;
+            document.getElementById('progBar').style.width = `${(currentIdx / questions.length) * 100}%`;
+        }
+
+        const camera = new Camera(video, {
+            onFrame: async () => {
+                await hands.send({image: video});
+            },
+            width: 640,
+            height: 480
+        });
+
+        camera.start().then(() => {
+            document.getElementById('loadingOverlay').classList.add('hidden');
+            const btn = document.getElementById('startBtn');
+            btn.disabled = false;
+            btn.classList.remove('opacity-50', 'cursor-not-allowed');
+            btn.innerText = "АЙҚАСТЫ БАСТАУ";
+        });
+
+        document.getElementById('startBtn').onclick = () => {
+            document.getElementById('startScreen').classList.add('hidden');
+            document.getElementById('quizScreen').classList.remove('hidden');
+            renderQuestion();
+        };
+
+        window.onload = () => {
+            canvas.width = 640;
+            canvas.height = 360;
+        };
+    </script>
+</body>
+</html>
